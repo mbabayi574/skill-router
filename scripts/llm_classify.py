@@ -16,8 +16,11 @@ Keys come from the environment first, then from
 at SessionStart. Nothing here ever calls Doppler itself: a hook that shells
 out to a secrets manager on every prompt is a second of latency for nothing.
 
-Every result is cached under ~/.claude/skill_router_cache/llm/<sha1>.json.
-Every failure returns None. Nothing raises.
+Set SKILL_ROUTER_LLM_MODEL to use an Anthropic-compatible gateway for routing.
+The gateway uses ANTHROPIC_BASE_URL and either SKILL_ROUTER_LLM_KEY_FILE,
+ANTHROPIC_AUTH_TOKEN, or ANTHROPIC_API_KEY. It does not change enrichment.
+The legacy provider chain caches results under ~/.claude/skill_router_cache/llm/.
+Provider failures return None so routing can fall back to lexical matching.
 
     classify(prompt, candidates) -> {"path": ..., "skills": [...], "reason": ...} | None
     complete_json(prompt)        -> dict | None
@@ -25,7 +28,9 @@ Every failure returns None. Nothing raises.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+from functools import lru_cache
 import os
 import re
 import sys
@@ -39,6 +44,8 @@ HOME = Path.home()
 CACHE_ROOT = HOME / ".claude" / "skill_router_cache"
 ENV_FILE = CACHE_ROOT / "env.json"
 LLM_CACHE = CACHE_ROOT / "llm"
+LOCAL_CONFIG = HOME / ".claude" / "skill-router" / "local-model.json"
+LOCAL_TIMEOUT_S = 2.0
 TIMEOUT_S = float(os.environ.get("SKILL_ROUTER_LLM_TIMEOUT", "6"))
 
 ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
@@ -52,6 +59,106 @@ def enabled() -> bool:
     return v not in ("0", "off", "false")
 
 
+@lru_cache(maxsize=1)
+def _local_config() -> tuple[str, int] | None:
+    try:
+        data = json.loads(LOCAL_CONFIG.read_text(encoding="utf-8"))
+        model, port = data["model"], data["port"]
+        if isinstance(model, str) and model.strip() and type(port) is int and 1 <= port <= 65535:
+            return model, port
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _local_request(port: int, path: str, body: dict | None = None) -> dict | None:
+    # Direct loopback connection: never proxy a prompt or follow redirects.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=LOCAL_TIMEOUT_S)
+    try:
+        conn.request("GET" if body is None else "POST", path,
+                     body=None if body is None else json.dumps(body),
+                     headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status == 200:
+            data = json.loads(response.read(65536))
+            return data if isinstance(data, dict) else None
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return None
+
+
+def _local_answer(config: tuple[str, int], prompt: str, max_tokens: int) -> dict | None:
+    model, port = config
+    data = _local_request(port, "/v1/chat/completions", {
+        "model": model, "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0, "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+    })
+    try:
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return _parse(text) if isinstance(text, str) else None
+
+
+def local_ready(config: tuple[str, int]) -> bool:
+    model, port = config
+    data = _local_request(port, "/v1/models") or {}
+    entries = data.get("data")
+    return isinstance(entries, list) and any(
+        isinstance(entry, dict) and entry.get("id") == model for entry in entries)
+
+
+def gateway_model() -> str:
+    return os.environ.get("SKILL_ROUTER_LLM_MODEL", "").strip()
+
+
+def _gateway_headers() -> dict[str, str]:
+    if key_file := os.environ.get("SKILL_ROUTER_LLM_KEY_FILE"):
+        try:
+            key = Path(key_file).expanduser().read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            return {}
+        return {"x-api-key": key} if key else {}
+    if token := os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return {"Authorization": f"Bearer {token}"}
+    if key := os.environ.get("ANTHROPIC_API_KEY"):
+        return {"x-api-key": key}
+    return {}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Do not forward routing prompts or credentials to a different endpoint.
+        return None
+
+
+def _gateway_answer(model: str, prompt: str) -> dict | None:
+    base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
+    auth = _gateway_headers()
+    if not base.startswith("https://") or not auth:
+        return None
+    body = {"model": model, "max_tokens": 256, "thinking": {"type": "disabled"},
+            "messages": [{"role": "user", "content": prompt}]}
+    try:
+        req = urllib.request.Request(base + "/v1/messages", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              "anthropic-version": "2023-06-01", **auth},
+                                     method="POST")
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=TIMEOUT_S) as response:
+            data = json.loads(response.read(65536))
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    parts = data.get("content") if isinstance(data, dict) else None
+    if not isinstance(parts, list):
+        return None
+    text = "".join(part["text"] for part in parts if isinstance(part, dict)
+                   and part.get("type") == "text" and isinstance(part.get("text"), str))
+    return _parse(text)
+
+
 def _keys() -> dict[str, str]:
     out: dict[str, str] = {}
     for k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
@@ -60,10 +167,11 @@ def _keys() -> dict[str, str]:
     if len(out) < 2 and ENV_FILE.is_file():
         try:
             data = json.loads(ENV_FILE.read_text(encoding="utf-8"))
-            for k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
-                if k not in out and data.get(k):
-                    out[k] = str(data[k])
-        except (OSError, json.JSONDecodeError):
+            if isinstance(data, dict):
+                for k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+                    if k not in out and isinstance(data.get(k), str) and data[k]:
+                        out[k] = data[k]
+        except (OSError, ValueError):
             pass
     return out
 
@@ -159,10 +267,11 @@ def classify(prompt: str, candidates: Sequence[tuple[str, str]],
     candidates: (skill_name, one-line use_when summary). The model may answer
     with an empty skills list — that is a legitimate "none of these".
     """
-    if not candidates:
+    if not candidates or not enabled():
         return None
+    model = gateway_model()
     lines = "\n".join(f"- {n}: {d[:140]}" for n, d in candidates[:8])
-    proj = f"\nKnown project names: {', '.join(projects[:20])}" if projects else ""
+    proj = f"\nKnown project names: {', '.join(projects[:20])}" if projects and not model else ""
     p = (
         "You route a developer's request to the right installed Claude Code skill.\n"
         "Return JSON only: {\"path\": \"BROKEN|BUILD|OPERATE|QUESTION\", "
@@ -172,23 +281,41 @@ def classify(prompt: str, candidates: Sequence[tuple[str, str]],
         "ship, research, configure, review. QUESTION = the user wants an answer, not work.\n"
         f"Candidates:\n{lines}{proj}\n\nRequest: {prompt[:600]}"
     )
-    out = complete_json(p, max_tokens=120)
-    if not out:
+    if model:
+        out = _gateway_answer(model, p)
+        if out is not None:
+            out["_provider"] = "gateway"
+    elif (config := _local_config()) is not None:
+        # An explicitly local decision backend must never fall back to a cloud API.
+        out = _local_answer(config, p, max_tokens=96)
+        if out is not None:
+            out["_provider"] = "local"
+    else:
+        out = complete_json(p, max_tokens=120)
+    if not isinstance(out, dict):
         return None
     path = str(out.get("path", "")).upper()
-    names = {n for n, _ in candidates}
-    skills = [s for s in out.get("skills", []) if isinstance(s, str) and s in names][:2]
-    if path not in PATHS:
-        path = ""
+    chosen = out.get("skills")
+    if path not in PATHS or not isinstance(chosen, list):
+        return None
+    names = {n for n, _ in candidates[:8]}
+    if any(not isinstance(s, str) or s not in names for s in chosen):
+        return None
+    skills = list(dict.fromkeys(chosen))[:2]
     return {"path": path, "skills": skills, "reason": str(out.get("reason", ""))[:80],
             "provider": out.get("_provider")}
 
 
 def status() -> dict:
     keys = _keys()
-    return {"enabled": enabled(), "anthropic_key": bool(keys.get("ANTHROPIC_API_KEY")),
+    model = gateway_model()
+    return {"enabled": enabled(), "gateway_model": model,
+            "gateway_configured": bool(model and os.environ.get("ANTHROPIC_BASE_URL", "").startswith("https://")
+                                       and _gateway_headers()),
+            "anthropic_key": bool(keys.get("ANTHROPIC_API_KEY")),
             "gemini_key": bool(keys.get("GEMINI_API_KEY")),
             "env_file": ENV_FILE.is_file(),
+            "local_config": _local_config(),
             "cache_entries": len(list(LLM_CACHE.glob("*.json"))) if LLM_CACHE.is_dir() else 0}
 
 

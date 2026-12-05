@@ -34,6 +34,9 @@ INDEX_FILE = Path.home() / ".claude" / "skill_index.json"
 
 W_NAME, W_USE_WHEN, W_PROJECT, W_KEYWORD, W_DESC, W_BODY = 3.0, 2.5, 1.5, 1.5, 1.0, 0.3
 W_NAME_MISS = 0.9        # dock for a distinctive name token the prompt did not say
+W_LITERAL_ANCHOR = 1.75  # exact specialist name or technical keyword
+W_GENERIC_SCALE = 0.65   # shared context supports a match, but should not drive it
+W_EXPANDED_SCALE = 0.5   # inferred token, not something the user actually typed
 HUB_BONUS = 1.25         # a project's first-listed skill wins ties inside that project
 MIN_SCORE = 3.5          # winner floor (normalized by sqrt(query length))
 MIN_MARGIN = 0.35        # winner must beat runner-up by this fraction; below → LLM stage
@@ -47,7 +50,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
     "b roll": ("broll", "b-roll"),
     "cold email": ("outreach", "email"),
     "pull request": ("pr", "review"),
-    "landing page": ("landing", "copy"),
+    "lcp": ("vitals",),
     "edge function": ("edge", "function", "supabase"),
 }
 RARE_DF_RATIO = 0.14
@@ -130,6 +133,7 @@ docs documentation article articles content post posts generate generation plan
 plans project projects task tasks work workflow workflows tool tools setup config
 settings integration integrations connect analytics invoice invoices ios android
 mobile web site website server client database table tables schema query queries
+landing homepage product products worker workers plan plans backend frontend
 """.split())
 
 
@@ -137,7 +141,7 @@ def phrase_tokens(text: str) -> list[str]:
     low = re.sub(r"[-_]", " ", text.lower())
     out: list[str] = []
     for phrase, syns in PHRASES.items():
-        if phrase in low:
+        if re.search(r"\b" + re.escape(phrase) + r"\b", low):
             out.extend(s for s in syns if s not in out)
     return out
 
@@ -366,7 +370,8 @@ class Match:
     strong_hits: int = 0      # rare tokens matched in name / use_when / keywords
 
 
-def _score(doc: _Doc, q: Sequence[str], original: set[str], idx: _Index) -> Match:
+def _score(doc: _Doc, q: Sequence[str], original: set[str], idx: _Index,
+           literal: set[str]) -> Match:
     total = 0.0
     hits: list[str] = []
     rare = very_rare = strong = 0
@@ -394,8 +399,15 @@ def _score(doc: _Doc, q: Sequence[str], original: set[str], idx: _Index) -> Matc
             project_bonus = max(project_bonus, W_PROJECT * idx.idf.get(t, math.log(2)))
         if w == 0.0:
             continue
-        if t not in original:          # synonym-expanded token: half credit
-            w *= 0.5
+        if t not in original:
+            w *= W_EXPANDED_SCALE
+        if t in GENERIC:
+            w *= W_GENERIC_SCALE
+        elif t in literal and idx.is_rare(t) and (
+            t in doc.name_tokens or (t in doc.keyword_tokens and "." in t)
+        ):
+            # Exact technology names (e.g. Stripe, Three.js) beat shared task context.
+            w += W_LITERAL_ANCHOR
         total += w * idx.idf.get(t, math.log(2))
         hits.append(t)
         if idx.is_rare(t):
@@ -450,11 +462,12 @@ def rank(prompt: str, limit: int = 5, index_path: Optional[str] = None,
     base = list(dict.fromkeys(tokenize(prompt)))
     if not base:
         return []
+    literal = set(base)
     fixed = correct(base, idx)
     if fixed:
         base = list(dict.fromkeys(fixed.get(t, t) for t in base))
     q = expand(base, prompt)
-    full_credit = set(base) | set(phrase_tokens(prompt))
+    full_credit = literal | set(phrase_tokens(prompt))
     norm = math.sqrt(len(base))
     named = prompt_projects(base, idx)
     prefs = _preferences()
@@ -462,7 +475,7 @@ def rank(prompt: str, limit: int = 5, index_path: Optional[str] = None,
     for d in idx.docs:
         if kinds and d.kind not in kinds:
             continue
-        m = _score(d, q, full_credit, idx)
+        m = _score(d, q, full_credit, idx, literal)
         if m.score <= 0 or (m.rare_hits < 1 and not m.project_hit):
             continue
         score = m.score
