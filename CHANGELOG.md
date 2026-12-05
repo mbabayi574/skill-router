@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.5.0 — 2026-12-06
+
+- Configure the optional small-model routing stage with an Anthropic-compatible gateway or a loopback model. An invalid or unreadable local config leaves this stage lexical-only instead of falling through to a cloud provider.
+- Give exact specialist names and technical keywords more weight in lexical ranking, and give generic context and inferred terms less weight.
+- `doctor --gate` warns, rather than fails, when an optional routing model is misconfigured or unavailable.
+
 ## v2.4.0 — 2026-11-28
 
 ### Eval suite and eval-driven fixes
@@ -30,7 +36,7 @@
 - The repo is now a Claude Code plugin and its own marketplace: `.claude-plugin/plugin.json`,
   `.claude-plugin/marketplace.json` (plugin `skill-router`, source `./`), the skill at
   `skills/skill-router/SKILL.md`, and every hook in `hooks/hooks.json` via `${CLAUDE_PLUGIN_ROOT}`.
-  Install: `claude plugin marketplace add hussi9/skill-router && claude plugin install skill-router@skill-router`.
+  Install: `claude plugin marketplace add mbabayi574/skill-router && claude plugin install skill-router@skill-router`.
   `claude plugin validate .` passes.
 - The root `SKILL.md` is generated for legacy symlink installs (`scripts/sync_skill_md.py`, checked by tests).
 - `scripts/paths.py`: code is found from its own location; `SKILL.personal.md` resolves from

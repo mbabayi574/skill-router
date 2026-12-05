@@ -7,7 +7,7 @@ runs on every pull request.
 ## Install
 
 ```bash
-claude plugin marketplace add hussi9/skill-router
+claude plugin marketplace add mbabayi574/skill-router
 claude plugin install skill-router@skill-router
 ```
 

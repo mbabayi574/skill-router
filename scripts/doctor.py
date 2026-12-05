@@ -466,14 +466,19 @@ def check_llm_stage(r: Report) -> None:
         r.check("small-model stage", ready,
                 f"gateway model {model} · " + ("configured (not probed)" if ready else
                     "missing HTTPS gateway URL or credentials; lexical fallback active"),
-                "check ANTHROPIC_BASE_URL and SKILL_ROUTER_LLM_KEY_FILE or gateway auth")
+                "check ANTHROPIC_BASE_URL and SKILL_ROUTER_LLM_KEY_FILE or gateway auth",
+                machine=True)
+        return
+    if error := st.get("local_config_error"):
+        r.check("small-model stage", False, f"{error}; lexical fallback active",
+                "fix ~/.claude/skill-router/local-model.json", machine=True)
         return
     if (config := st.get("local_config")) is not None:
         ready = llm_classify.local_ready(config)
         r.check("small-model stage", ready,
                 f"local model {config[0]} on port {config[1]} · "
                 + ("ready" if ready else "unreachable or not loaded; lexical fallback active"),
-                "check the local inference service and configured model alias")
+                "check the local inference service and configured model alias", machine=True)
         return
     have = [k for k in ("anthropic_key", "gemini_key") if st.get(k)]
     detail = (f"keys: {', '.join(have) or 'none'} · {st.get('cache_entries', 0)} cached answers"

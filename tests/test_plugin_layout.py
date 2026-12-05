@@ -18,7 +18,7 @@ def test_manifest_matches_version_file():
     m = _json(".claude-plugin/plugin.json")
     assert m["name"] == "skill-router"
     assert m["version"] == (ROOT / "VERSION").read_text().strip()
-    assert m["repository"] == "https://github.com/hussi9/skill-router"
+    assert m["repository"] == "https://github.com/mbabayi574/skill-router"
     assert m["author"]["name"]
 
 

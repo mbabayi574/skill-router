@@ -15,6 +15,15 @@ of the time your job is to *follow* an announcement, not compute one. This file
 is the contract that announcement is written against, and what you fall back on
 when the hook is silent.
 
+For the optional small-model tie-break, `SKILL_ROUTER_LLM_MODEL` selects an
+HTTPS Anthropic-compatible gateway (`ANTHROPIC_BASE_URL`). It uses credentials
+from `SKILL_ROUTER_LLM_KEY_FILE`, `ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_API_KEY`,
+in that order. Without a gateway model, `~/.claude/skill-router/local-model.json`
+selects a loopback backend (for example, `{"model":"local-alias","port":18763}`).
+Only an absent file permits the legacy provider chain. An invalid or unreadable
+file, or a failed loopback request, leaves this stage lexical-only. These
+settings do not change Jev or index enrichment.
+
 **First, is it healthy?** If you have not seen a `[skill-router]` line in a
 while, routing may be dead rather than quiet:
 

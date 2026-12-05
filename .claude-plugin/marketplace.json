@@ -3,20 +3,20 @@
   "name": "skill-router",
   "description": "skill-router: route every Claude Code prompt to the right skill, and discover the ones you are missing.",
   "owner": {
-    "name": "hussi9",
-    "url": "https://github.com/hussi9"
+    "name": "mbabayi574",
+    "url": "https://github.com/mbabayi574"
   },
   "plugins": [
     {
       "name": "skill-router",
       "source": "./",
       "description": "Route every prompt to the right installed skill; rank by your own usage; suggest uninstalled skills only when nothing installed fits.",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "author": {
-        "name": "hussi9",
-        "url": "https://github.com/hussi9"
+        "name": "mbabayi574",
+        "url": "https://github.com/mbabayi574"
       },
-      "homepage": "https://github.com/hussi9/skill-router",
+      "homepage": "https://github.com/mbabayi574/skill-router",
       "license": "MIT",
       "category": "productivity",
       "keywords": ["skills", "routing", "skill-discovery", "hooks"]

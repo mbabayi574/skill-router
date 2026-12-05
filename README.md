@@ -1,6 +1,6 @@
 # skill-router
 
-[![GitHub stars](https://img.shields.io/github/stars/hussi9/skill-router?style=social)](https://github.com/hussi9/skill-router/stargazers) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![CI](https://github.com/hussi9/skill-router/workflows/lint/badge.svg)](https://github.com/hussi9/skill-router/actions) [![tests + eval](https://github.com/hussi9/skill-router/actions/workflows/eval.yml/badge.svg)](https://github.com/hussi9/skill-router/actions/workflows/eval.yml)
+[![GitHub stars](https://img.shields.io/github/stars/mbabayi574/skill-router?style=social)](https://github.com/mbabayi574/skill-router/stargazers) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![CI](https://github.com/mbabayi574/skill-router/workflows/lint/badge.svg)](https://github.com/mbabayi574/skill-router/actions) [![tests + eval](https://github.com/mbabayi574/skill-router/actions/workflows/eval.yml/badge.svg)](https://github.com/mbabayi574/skill-router/actions/workflows/eval.yml)
 
 **Your skill first, the process skill second, gates and memory on the card — before any tool fires.**
 
@@ -94,11 +94,11 @@ When nothing installed fits, the router can point at a popular, audit-screened s
 skill-router is a Claude Code plugin (it ships its own marketplace):
 
 ```bash
-claude plugin marketplace add hussi9/skill-router
+claude plugin marketplace add mbabayi574/skill-router
 claude plugin install skill-router@skill-router
 ```
 
-or inside a session: `/plugin install skill-router --marketplace hussi9/skill-router`.
+or inside a session: `/plugin install skill-router --marketplace mbabayi574/skill-router`.
 Restart Claude Code (or run `/reload-plugins`). The hooks load from the plugin's
 `hooks/hooks.json`; nothing is written into `settings.json`. The catalog, index,
 usage ranking and external-skill cache rebuild in the background at session start.

@@ -69,7 +69,7 @@ These layer on top of the universal rules. The universal core handles 90% of tas
 ## Install the personal layer
 
 ```bash
-curl -sL https://raw.githubusercontent.com/hussi9/skill-router/main/SKILL.personal.md \
+curl -sL https://raw.githubusercontent.com/mbabayi574/skill-router/main/SKILL.personal.md \
   > ~/.claude/skills/skill-router/SKILL.personal.md
 ```
 
@@ -84,7 +84,7 @@ See which skill is active in the Claude Code status bar:
 ```
 
 ```bash
-curl -sL https://raw.githubusercontent.com/hussi9/skill-router/main/statusline.sh \
+curl -sL https://raw.githubusercontent.com/mbabayi574/skill-router/main/statusline.sh \
   > ~/.claude/statusline.sh
 chmod +x ~/.claude/statusline.sh
 ```

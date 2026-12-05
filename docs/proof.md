@@ -40,7 +40,7 @@ The chain announcement fires *before* any `Skill` tool call. You can grep the tr
 
 ```bash
 mkdir -p ~/.claude/skills/skill-router
-curl -sL https://raw.githubusercontent.com/hussi9/skill-router/main/SKILL.md \
+curl -sL https://raw.githubusercontent.com/mbabayi574/skill-router/main/SKILL.md \
   > ~/.claude/skills/skill-router/SKILL.md
 ```
 

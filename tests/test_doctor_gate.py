@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
@@ -32,6 +34,24 @@ def test_machine_checks_fail_normally_and_warn_in_gate(tmp_path, monkeypatch, ca
     doctor.check_agents_register(gate)
     out = capsys.readouterr().out
     assert gate.failed == 0 and out.count("[warn]") == 2 and "FAIL" not in out
+
+
+@pytest.mark.parametrize("provider", [
+    {"gateway_model": "test-gateway", "gateway_configured": False},
+    {"local_config": ("test-model", 18763)},
+    {"local_config_error": "cannot read local-model.json"},
+])
+def test_optional_model_failure_warns_in_gate(provider, monkeypatch, capsys):
+    import llm_classify
+
+    monkeypatch.setattr(llm_classify, "status", lambda: {"enabled": True, **provider})
+    monkeypatch.setattr(llm_classify, "local_ready", lambda config: False)
+    report = doctor.Report(False, gate=True)
+    doctor.check_llm_stage(report)
+    assert report.failed == 0
+    out = capsys.readouterr().out
+    assert "[warn] small-model stage" in out
+    assert "lexical fallback active" in out
 
 
 def test_non_machine_failure_still_fails_in_gate(capsys):

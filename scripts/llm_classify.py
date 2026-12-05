@@ -30,7 +30,6 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
-from functools import lru_cache
 import os
 import re
 import sys
@@ -59,16 +58,28 @@ def enabled() -> bool:
     return v not in ("0", "off", "false")
 
 
-@lru_cache(maxsize=1)
+class _LocalConfigError(ValueError):
+    """A local backend was selected but its configuration could not be loaded."""
+
+
 def _local_config() -> tuple[str, int] | None:
     try:
+        LOCAL_CONFIG.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise _LocalConfigError("cannot access local-model.json") from exc
+    try:
         data = json.loads(LOCAL_CONFIG.read_text(encoding="utf-8"))
-        model, port = data["model"], data["port"]
+    except OSError as exc:
+        raise _LocalConfigError("cannot read local-model.json") from exc
+    except (ValueError, RecursionError) as exc:
+        raise _LocalConfigError("local-model.json is not valid JSON") from exc
+    if isinstance(data, dict):
+        model, port = data.get("model"), data.get("port")
         if isinstance(model, str) and model.strip() and type(port) is int and 1 <= port <= 65535:
             return model, port
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return None
+    raise _LocalConfigError("local-model.json needs a model name and an integer port (1–65535)")
 
 
 def _local_request(port: int, path: str, body: dict | None = None) -> dict | None:
@@ -96,6 +107,8 @@ def _local_answer(config: tuple[str, int], prompt: str, max_tokens: int) -> dict
         "temperature": 0, "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
     })
+    if data is None:
+        return None
     try:
         text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
@@ -124,8 +137,8 @@ def _gateway_headers() -> dict[str, str]:
         return {"x-api-key": key} if key else {}
     if token := os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return {"Authorization": f"Bearer {token}"}
-    if key := os.environ.get("ANTHROPIC_API_KEY"):
-        return {"x-api-key": key}
+    if api_key := os.environ.get("ANTHROPIC_API_KEY"):
+        return {"x-api-key": api_key}
     return {}
 
 
@@ -285,13 +298,18 @@ def classify(prompt: str, candidates: Sequence[tuple[str, str]],
         out = _gateway_answer(model, p)
         if out is not None:
             out["_provider"] = "gateway"
-    elif (config := _local_config()) is not None:
-        # An explicitly local decision backend must never fall back to a cloud API.
-        out = _local_answer(config, p, max_tokens=96)
-        if out is not None:
-            out["_provider"] = "local"
     else:
-        out = complete_json(p, max_tokens=120)
+        # An explicitly local decision backend must never fall back to a cloud API.
+        try:
+            config = _local_config()
+        except _LocalConfigError:
+            return None
+        if config is None:
+            out = complete_json(p, max_tokens=120)
+        else:
+            out = _local_answer(config, p, max_tokens=96)
+            if out is not None:
+                out["_provider"] = "local"
     if not isinstance(out, dict):
         return None
     path = str(out.get("path", "")).upper()
@@ -309,13 +327,20 @@ def classify(prompt: str, candidates: Sequence[tuple[str, str]],
 def status() -> dict:
     keys = _keys()
     model = gateway_model()
+    local_config, local_config_error = None, None
+    if not model:
+        try:
+            local_config = _local_config()
+        except _LocalConfigError as exc:
+            local_config_error = str(exc)
     return {"enabled": enabled(), "gateway_model": model,
             "gateway_configured": bool(model and os.environ.get("ANTHROPIC_BASE_URL", "").startswith("https://")
                                        and _gateway_headers()),
             "anthropic_key": bool(keys.get("ANTHROPIC_API_KEY")),
             "gemini_key": bool(keys.get("GEMINI_API_KEY")),
             "env_file": ENV_FILE.is_file(),
-            "local_config": _local_config(),
+            "local_config": local_config,
+            "local_config_error": local_config_error,
             "cache_entries": len(list(LLM_CACHE.glob("*.json"))) if LLM_CACHE.is_dir() else 0}
 
 
